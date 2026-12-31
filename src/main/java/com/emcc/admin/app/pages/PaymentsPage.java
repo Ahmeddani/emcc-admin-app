@@ -73,10 +73,27 @@ public class PaymentsPage {
         syncButton.setVisible(false);
         syncButton.setManaged(false);
 
+        Button reconnectButton = new Button("Reconnect Bank");
+        reconnectButton.setVisible(false);
+        reconnectButton.setManaged(false);
+
+        Button disconnectButton = new Button("Disconnect Bank");
+        disconnectButton.setVisible(false);
+        disconnectButton.setManaged(false);
+
         Label syncResultLabel = new Label();
         syncResultLabel.getStyleClass().add("detail-message");
 
-        HBox bankBar = new HBox(10, bankStatusLabel, connectButton, syncButton, syncResultLabel);
+        // Which bank buttons show: "none" (no bank), "connected", or "reconnect" (bank wants a fresh sign-in)
+        Consumer<String> showBankState = state -> {
+            boolean none = state.equals("none"), connected = state.equals("connected"), reconnect = state.equals("reconnect");
+            connectButton.setVisible(none);        connectButton.setManaged(none);
+            syncButton.setVisible(connected);      syncButton.setManaged(connected);
+            reconnectButton.setVisible(reconnect); reconnectButton.setManaged(reconnect);
+            disconnectButton.setVisible(!none);    disconnectButton.setManaged(!none);
+        };
+
+        HBox bankBar = new HBox(10, bankStatusLabel, connectButton, syncButton, reconnectButton, disconnectButton, syncResultLabel);
         bankBar.setPadding(new Insets(0, 0, 4, 0));
 
         // Check bank connection status on load
@@ -84,22 +101,24 @@ public class PaymentsPage {
             if (connected) {
                 runAsync(ApiClient::getConnectedInstitution, name -> {
                     bankStatusLabel.setText("Bank: " + (name.isEmpty() ? "Connected" : name));
-                    syncButton.setVisible(true);
-                    syncButton.setManaged(true);
+                    showBankState.accept("connected");
+                    runAsync(ApiClient::bankNeedsReconnect, needs -> {
+                        if (needs) {
+                            bankStatusLabel.setText("Bank: " + (name.isEmpty() ? "Connected" : name) + " — needs you to sign in again.");
+                            showBankState.accept("reconnect");
+                        }
+                    }, err -> {});
                 }, err -> {
                     bankStatusLabel.setText("Bank: Connected");
-                    syncButton.setVisible(true);
-                    syncButton.setManaged(true);
+                    showBankState.accept("connected");
                 });
             } else {
                 bankStatusLabel.setText("No bank connected.");
-                connectButton.setVisible(true);
-                connectButton.setManaged(true);
+                showBankState.accept("none");
             }
         }, err -> {
             bankStatusLabel.setText("No bank connected.");
-            connectButton.setVisible(true);
-            connectButton.setManaged(true);
+            showBankState.accept("none");
         });
 
         // Unmatched transactions panel
@@ -134,6 +153,9 @@ public class PaymentsPage {
                 syncButton.setDisable(false);
                 syncButton.setText("Sync from Bank");
                 syncResultLabel.setText("Sync failed: " + err.getMessage());
+                if (err.getMessage() != null && err.getMessage().contains("sign in again")) {
+                    showBankState.accept("reconnect");
+                }
             });
         };
         syncButton.setOnAction(e -> runSync.run());
@@ -142,37 +164,59 @@ public class PaymentsPage {
         // real bank involved). Development/Production open the system browser
         // instead — real banks route through OAuth login pages that often refuse
         // to load inside an embedded WebView, so a real browser is required there.
-        connectButton.setOnAction(e -> {
-            connectButton.setDisable(true);
-            connectButton.setText("Opening…");
-            runAsync(ApiClient::getPlaidConnectInfo, info -> {
-                connectButton.setDisable(false);
-                connectButton.setText("Connect Bank");
+        Consumer<Boolean> openBankLink = update -> {
+            Button source = update ? reconnectButton : connectButton;
+            String label = source.getText();
+            source.setDisable(true);
+            source.setText("Opening…");
+            runAsync(() -> ApiClient.getPlaidConnectInfo(update), info -> {
+                source.setDisable(false);
+                source.setText(label);
                 if (info.isSandbox()) {
                     openEmbeddedBankConnect(info.getUrl(), connected -> {
                         if (connected) {
-                            bankStatusLabel.setText("Bank connected! Syncing…");
-                            connectButton.setVisible(false);
-                            connectButton.setManaged(false);
-                            syncButton.setVisible(true);
-                            syncButton.setManaged(true);
+                            bankStatusLabel.setText(update ? "Bank reconnected! Syncing…" : "Bank connected! Syncing…");
+                            showBankState.accept("connected");
                             runSync.run();
                         }
                     });
                 } else {
                     try {
                         Desktop.getDesktop().browse(URI.create(info.getUrl()));
-                        bankStatusLabel.setText("Complete the connection in your browser, then click Sync.");
-                        syncButton.setVisible(true);
-                        syncButton.setManaged(true);
+                        bankStatusLabel.setText(update
+                                ? "Sign in to your bank in the browser, then click Sync."
+                                : "Complete the connection in your browser, then click Sync.");
+                        showBankState.accept("connected");
                     } catch (Exception ex) {
                         bankStatusLabel.setText("Could not open browser: " + ex.getMessage());
                     }
                 }
             }, err -> {
-                connectButton.setDisable(false);
-                connectButton.setText("Connect Bank");
+                source.setDisable(false);
+                source.setText(label);
                 bankStatusLabel.setText("Error: " + err.getMessage());
+            });
+        };
+        connectButton.setOnAction(e -> openBankLink.accept(false));
+        reconnectButton.setOnAction(e -> openBankLink.accept(true));
+
+        // Disconnect: removes the Item at Plaid (stops billing) and the stored token
+        disconnectButton.setOnAction(e -> {
+            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                    "Disconnect EMCC's bank account? Bank deposits will stop syncing until you connect it again. "
+                            + "Payments already recorded are kept.",
+                    ButtonType.CANCEL, ButtonType.OK);
+            confirm.setHeaderText("Disconnect bank");
+            if (confirm.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
+            disconnectButton.setDisable(true);
+            runAsync(() -> { ApiClient.disconnectBank(); return true; }, ok -> {
+                disconnectButton.setDisable(false);
+                bankStatusLabel.setText("No bank connected.");
+                syncResultLabel.setText("Bank disconnected.");
+                showBankState.accept("none");
+            }, err -> {
+                disconnectButton.setDisable(false);
+                syncResultLabel.setText("Disconnect failed: " + err.getMessage());
             });
         });
 
@@ -438,7 +482,7 @@ public class PaymentsPage {
             MemberMonthlySummary summary = new MemberMonthlySummary(member.getMembershipId(), member.getName());
             for (int month = 1; month <= 12; month++) {
                 DuesCalculator.Status status = DuesCalculator.statusFor(member, payments, year, month, today);
-                BigDecimal paid = DuesCalculator.amountPaid(member, payments, year, month);
+                BigDecimal paid = DuesCalculator.amountCovered(member, payments, year, month, today);
                 summary.setMonthStatus(month, statusLabel(status), paid);
             }
             map.put(member.getMembershipId(), summary);
@@ -590,7 +634,7 @@ public class PaymentsPage {
         dialog.setHeaderText("Assign \"" + row.getDescription() + "\" (" + row.getAmount() + ") to a member.");
 
         TextField memberIdField = new TextField();
-        memberIdField.setPromptText("Membership ID (e.g. M-001)");
+        memberIdField.setPromptText("Membership ID (e.g. EMCC-0001)");
         TextField memberNameField = new TextField();
         memberNameField.setPromptText("Member full name");
 
@@ -621,10 +665,13 @@ public class PaymentsPage {
             String memberId = result[0];
             String memberName = result[1];
             if (memberId.isEmpty() && memberName.isEmpty()) return;
-            runVoidAsync(() -> ApiClient.assignUnmatched(row.getId(), memberId, memberName), () -> {
+            String[] message = new String[1];
+            runVoidAsync(() -> message[0] = ApiClient.assignUnmatched(row.getId(), memberId, memberName), () -> {
                 items.remove(row);
+                // Other waiting deposits from the same bank account may have been assigned too
+                runAsync(ApiClient::getUnmatchedPayments, items::setAll, err -> {});
                 SampleData.reload(null, err -> {});
-                feedbackLabel.setText("Assigned and payment created.");
+                feedbackLabel.setText(message[0]);
             }, err -> feedbackLabel.setText("Assign failed: " + err.getMessage()));
         });
     }

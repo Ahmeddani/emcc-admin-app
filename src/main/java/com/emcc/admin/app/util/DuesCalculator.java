@@ -61,13 +61,40 @@ public final class DuesCalculator {
         return total;
     }
 
+    /**
+     * How much of the given month's dues is covered. Every completed payment made in
+     * the year goes into one pool, which is applied to the member's due months in
+     * order (January first). So a $62 payment in February covers January and February,
+     * and a $372 payment in January covers each month of the year as it comes due.
+     * Months in the future are not due yet, so prepaid money waits for them.
+     */
+    public static BigDecimal amountCovered(Member member, List<Payment> payments, int year, int month, LocalDate today) {
+        BigDecimal dues = duesFor(member);
+        if (dues.signum() <= 0 || !isActive(member, year, month, today)) return BigDecimal.ZERO;
+        BigDecimal pool = BigDecimal.ZERO;
+        for (int k = 1; k <= 12; k++) pool = pool.add(amountPaid(member, payments, year, k));
+        for (int k = 1; k <= 12; k++) {
+            if (!isActive(member, year, k, today)) continue;
+            BigDecimal applied = pool.min(dues);
+            if (k == month) return applied;
+            pool = pool.subtract(applied);
+        }
+        return BigDecimal.ZERO;
+    }
+
+    /** Dues still owed for the given month after applying the year's payments in order. */
+    public static BigDecimal amountOwed(Member member, List<Payment> payments, int year, int month, LocalDate today) {
+        if (!isActive(member, year, month, today)) return BigDecimal.ZERO;
+        return duesFor(member).subtract(amountCovered(member, payments, year, month, today)).max(BigDecimal.ZERO);
+    }
+
     public static Status statusFor(Member member, List<Payment> payments, int year, int month, LocalDate today) {
         if (!isActive(member, year, month, today)) return Status.NOT_DUE;
         BigDecimal dues = duesFor(member);
         if (dues.signum() <= 0) return Status.NO_DUES_SET;
-        BigDecimal paid = amountPaid(member, payments, year, month);
-        if (paid.compareTo(dues) >= 0) return Status.PAID;
-        if (paid.signum() > 0) return Status.UNDERPAID;
+        BigDecimal covered = amountCovered(member, payments, year, month, today);
+        if (covered.compareTo(dues) >= 0) return Status.PAID;
+        if (covered.signum() > 0) return Status.UNDERPAID;
         return Status.MISSING;
     }
 

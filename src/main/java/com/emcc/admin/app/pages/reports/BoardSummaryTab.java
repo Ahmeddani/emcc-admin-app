@@ -161,7 +161,7 @@ public class BoardSummaryTab {
                     DuesCalculator.Status status = DuesCalculator.statusFor(m, payments, year, month, today);
                     if (status == DuesCalculator.Status.MISSING || status == DuesCalculator.Status.UNDERPAID) {
                         fullyCurrent = false;
-                        BigDecimal owed = DuesCalculator.duesFor(m).subtract(DuesCalculator.amountPaid(m, payments, year, month));
+                        BigDecimal owed = DuesCalculator.amountOwed(m, payments, year, month, today);
                         if (owed.signum() > 0) outstanding = outstanding.add(owed);
                     }
                 }

@@ -24,6 +24,8 @@ public class SampleData {
             @Override
             protected Void call() throws Exception {
                 List<Member> members = ApiClient.getMembers();
+                java.util.Map<String, String> payers = ApiClient.getPayerLinks();
+                for (Member m : members) m.setBankPayer(payers.get(m.getMembershipId()));
                 List<Asset> assets = ApiClient.getAssets();
                 List<Payment> payments = ApiClient.getPayments();
                 Platform.runLater(() -> {

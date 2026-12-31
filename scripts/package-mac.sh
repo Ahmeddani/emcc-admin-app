@@ -15,7 +15,7 @@ BACKEND_DIR="$(cd "$APP_DIR/../emcc-admin-backend" && pwd)"
 
 APP_NAME="EMCC Admin"
 APP_VERSION="1.0.0"
-VENDOR="Eritrean Muslims Council of Columbus"
+VENDOR="Eritrean Muslims Community of Columbus"
 MAIN_CLASS="com.emcc.admin.app.MainApp"
 
 cd "$APP_DIR"

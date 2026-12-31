@@ -20,7 +20,7 @@ $BackendDir = Resolve-Path (Join-Path $AppDir "..\emcc-admin-backend")
 
 $AppName = "EMCC Admin"
 $AppVersion = "1.0.0"
-$Vendor = "Eritrean Muslims Council of Columbus"
+$Vendor = "Eritrean Muslims Community of Columbus"
 $MainClass = "com.emcc.admin.app.MainApp"
 
 Set-Location $AppDir

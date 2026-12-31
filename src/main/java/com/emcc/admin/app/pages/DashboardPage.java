@@ -29,10 +29,11 @@ public class DashboardPage {
         VBox root = new VBox(18);
         root.setPadding(new Insets(18));
 
-        Label header = new Label("Community hub");
+        Label header = new Label("EMCC Dashboard");
         header.getStyleClass().add("section-title");
 
-        Label subtitle = new Label("A simple control panel for your small community.");
+        Label subtitle = new Label("Members, dues, bank deposits and assets for the Eritrean Muslims Community of Columbus.");
+        subtitle.setWrapText(true);
         subtitle.getStyleClass().add("section-subtitle");
 
         VBox titleBox = new VBox(6, header, subtitle);
@@ -80,22 +81,80 @@ public class DashboardPage {
         HBox actions = new HBox(12,
                 createActionButton("Manage Members", () -> navigator.accept("Manage Members")),
                 createActionButton("Manage Assets", () -> navigator.accept("Manage Assets")),
-                createActionButton("Review Payments", () -> navigator.accept("Manage Payments"))
+                createActionButton("Review Payments", () -> navigator.accept("Manage Payments")),
+                createActionButton("Monthly Reconciliation", () -> navigator.accept("Reports"))
         );
 
         List<Label> activityLabels = createRecentActivityLabels();
         VBox activityCard = createCard("Recent activity", activityLabels.toArray(new Label[0]));
 
-        VBox duesCard = createOwingDuesCard(owingMembers, allPayments, currentYear, currentMonth);
+        boolean anyDueThisMonth = SampleData.getMembers().stream()
+                .anyMatch(m -> DuesCalculator.isActive(m, currentYear, currentMonth, today));
+        VBox duesCard = anyDueThisMonth
+                ? createOwingDuesCard(owingMembers, allPayments, currentYear, currentMonth)
+                : createCard("Dues status — this month", new Label(trackingStartMessage(today)));
 
-        VBox highlightCard = createCard("Community highlights",
-                new Label("Member spotlight: Aisha is the volunteer coordinator."),
-                new Label("Next meeting: Friday, 6 PM at the community center."),
-                new Label("Reminder: renew two memberships this month.")
-        );
+        VBox highlightCard = createAtAGlanceCard(today);
 
         root.getChildren().addAll(topRow, summaryRow, actions, duesCard, activityCard, highlightCard);
         return root;
+    }
+
+    /** Dues tracking starts on the earliest member start date (Jan 1, 2027 for the imported members). */
+    private static String trackingStartMessage(LocalDate today) {
+        LocalDate start = SampleData.getMembers().stream()
+                .map(Member::getCreatedDate).filter(d -> d != null && !d.isEmpty())
+                .map(d -> { try { return LocalDate.parse(d); } catch (Exception e) { return null; } })
+                .filter(d -> d != null && d.isAfter(today))
+                .min(LocalDate::compareTo).orElse(null);
+        return start == null
+                ? "No member owes dues this month."
+                : "Dues tracking starts " + start.format(java.time.format.DateTimeFormatter.ofPattern("MMMM d, yyyy"))
+                  + ". Nothing is owed before then except opening balances.";
+    }
+
+    /** Live figures from the member records, plus the bank deposits waiting to be assigned. */
+    private static VBox createAtAGlanceCard(LocalDate today) {
+        List<Member> members = SampleData.getMembers().stream()
+                .filter(m -> !m.getMembershipId().isEmpty() || !m.getName().isEmpty())
+                .collect(Collectors.toList());
+        BigDecimal opening = BigDecimal.ZERO;
+        int owingOpening = 0, achYes = 0, linked = 0;
+        for (Member m : members) {
+            BigDecimal b = DuesCalculator.parseAmount(m.getOpeningBalance());
+            if (b.signum() > 0) { opening = opening.add(b); owingOpening++; }
+            if (m.isAchSetUp()) achYes++;
+            if (!m.getBankPayer().isEmpty()) linked++;
+        }
+        int achNo = members.size() - achYes;
+
+        Label openingLabel = new Label(owingOpening == 0
+                ? "Opening balances: none outstanding."
+                : String.format("Opening balances: $%,.2f owed by %d member%s (from before dues tracking).",
+                        opening, owingOpening, owingOpening == 1 ? "" : "s"));
+        Label achLabel = new Label("ACH set up: " + achYes + " of " + members.size() + " members"
+                + (achNo > 0 ? " — " + achNo + " to follow up." : "."));
+        Label linkedLabel = new Label("Bank accounts linked: " + linked + " of " + members.size()
+                + " members (their deposits match automatically).");
+        Label unmatchedLabel = new Label("Bank deposits waiting to be assigned: checking…");
+
+        javafx.concurrent.Task<Integer> task = new javafx.concurrent.Task<>() {
+            @Override protected Integer call() throws Exception {
+                return com.emcc.admin.app.service.ApiClient.getUnmatchedPayments().size();
+            }
+        };
+        task.setOnSucceeded(e -> {
+            int n = task.getValue();
+            unmatchedLabel.setText(n == 0
+                    ? "Bank deposits waiting to be assigned: none."
+                    : "Bank deposits waiting to be assigned: " + n + " — see Manage Payments.");
+        });
+        task.setOnFailed(e -> unmatchedLabel.setText("Bank deposits waiting to be assigned: couldn't check right now."));
+        Thread t = new Thread(task, "dashboard-unmatched");
+        t.setDaemon(true);
+        t.start();
+
+        return createCard("EMCC at a glance", openingLabel, achLabel, linkedLabel, unmatchedLabel);
     }
 
     private static VBox createOwingDuesCard(List<Member> owingMembers, List<Payment> payments, int year, int month) {
@@ -107,8 +166,7 @@ public class DashboardPage {
         int shown = Math.min(owingMembers.size(), 5);
         for (int i = 0; i < shown; i++) {
             Member member = owingMembers.get(i);
-            BigDecimal owed = DuesCalculator.duesFor(member)
-                    .subtract(DuesCalculator.amountPaid(member, payments, year, month));
+            BigDecimal owed = DuesCalculator.amountOwed(member, payments, year, month, LocalDate.now());
             rows.add(new Label(member.getName() + " owes $" + String.format("%.2f", owed) + " for this month."));
         }
         int remaining = owingMembers.size() - shown;
@@ -150,7 +208,9 @@ public class DashboardPage {
                 .filter(member -> {
                     try {
                         LocalDate created = LocalDate.parse(member.getCreatedDate());
-                        return !created.isAfter(today) && created.isAfter(today.minusDays(30));
+                        // The imported members all start on the tracking start date — not "new"
+                        return !created.isAfter(today) && created.isAfter(today.minusDays(30))
+                                && created.isAfter(LocalDate.of(2027, 1, 1));
                     } catch (Exception ex) {
                         return false;
                     }
@@ -191,7 +251,7 @@ public class DashboardPage {
             }
         }
 
-        newMembers.forEach(name -> labels.add(new Label(name + " joined the community.")));
+        newMembers.forEach(name -> labels.add(new Label(name + " joined EMCC.")));
         pendingPayments.forEach(item -> labels.add(new Label(item)));
         completedPayments.forEach(item -> labels.add(new Label(item)));
         overduePayments.forEach(item -> labels.add(new Label(item)));

@@ -13,6 +13,10 @@ public class Member {
     private String occupation;
     private String createdDate;
     private String monthlyDues;
+    private String openingBalance = "0.00";
+    private String openingBalanceNote = "";
+    private boolean achSetUp;
+    private String bankPayer = "";
 
     public Member(String membershipId, String name, String address, String phoneNumber, String email,
                   String maritalStatus, String childrenUnder10, String children10To18, String occupation,
@@ -120,4 +124,18 @@ public class Member {
     public void setMonthlyDues(String monthlyDues) {
         this.monthlyDues = monthlyDues;
     }
+
+    public String getOpeningBalance() { return openingBalance; }
+    public void setOpeningBalance(String openingBalance) { this.openingBalance = openingBalance; }
+
+    public String getOpeningBalanceNote() { return openingBalanceNote; }
+    public void setOpeningBalanceNote(String openingBalanceNote) { this.openingBalanceNote = openingBalanceNote; }
+
+    public boolean isAchSetUp() { return achSetUp; }
+    public void setAchSetUp(boolean achSetUp) { this.achSetUp = achSetUp; }
+    public String getAchSetUpText() { return achSetUp ? "Yes" : "No"; }
+
+    /** Linked bank account, e.g. "JEMALSHIFA •6328"; empty when not linked. */
+    public String getBankPayer() { return bankPayer; }
+    public void setBankPayer(String bankPayer) { this.bankPayer = bankPayer == null ? "" : bankPayer; }
 }

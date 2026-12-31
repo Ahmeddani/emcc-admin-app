@@ -1,6 +1,7 @@
 package com.emcc.admin.app;
 
 import com.emcc.admin.app.model.SampleData;
+import com.emcc.admin.app.pages.AdminsPage;
 import com.emcc.admin.app.pages.AssetsPage;
 import com.emcc.admin.app.pages.DashboardPage;
 import com.emcc.admin.app.pages.LoginPage;
@@ -132,7 +133,8 @@ public class MainApp extends Application {
         stage.setHeight(720);
         stage.centerOnScreen();
 
-        SampleData.reload(null, err -> System.err.println("Data load failed: " + err.getMessage()));
+        currentPage = "Dashboard";
+        refreshDashboardData();
     }
 
     private VBox createTopBar() {
@@ -181,6 +183,13 @@ public class MainApp extends Application {
         sidebarBrand.setPadding(new Insets(4, 0, 12, 0));
 
         VBox sidebar = new VBox(12, sidebarBrand, dashboardButton, membersButton, assetsButton, paymentsButton, reportsButton);
+        // Only owners manage who can sign in
+        if (com.emcc.admin.app.service.ApiClient.isOwner()) {
+            Button adminsButton = new Button("Admins");
+            adminsButton.setMaxWidth(Double.MAX_VALUE);
+            adminsButton.setOnAction(event -> navigateTo("Admins"));
+            sidebar.getChildren().add(adminsButton);
+        }
         sidebar.setPadding(new Insets(18));
         sidebar.getStyleClass().add("sidebar");
         return sidebar;
@@ -192,11 +201,32 @@ public class MainApp extends Application {
             case "Assets", "Manage Assets" -> switchPage("Manage Assets", AssetsPage.createContent(this::setDetailForm, this::setDetailMessage));
             case "Payments", "Manage Payments", "Review Payments" -> switchPage("Manage Payments", PaymentsPage.createContent(this::setDetailForm, this::setDetailMessage));
             case "Reports" -> switchPage("Reports", ReportsPage.createContent(this::setDetailForm, this::setDetailMessage));
-            default -> switchPage("Dashboard", DashboardPage.createContent(this::navigateTo));
+            case "Admins" -> switchPage("Admins", com.emcc.admin.app.service.ApiClient.isOwner()
+                    ? AdminsPage.createContent(this::setDetailForm, this::setDetailMessage)
+                    : new Label("Only owners can manage admins."));
+            default -> {
+                switchPage("Dashboard", DashboardPage.createContent(this::navigateTo));
+                refreshDashboardData();
+            }
         }
     }
 
+    /**
+     * Reloads members/payments from the server (picking up the backend's automatic bank
+     * sync and edits made on other laptops), then redraws the Dashboard if it's still showing.
+     */
+    private void refreshDashboardData() {
+        SampleData.reload(() -> {
+            if ("Dashboard".equals(currentPage) && !contentPane.getChildren().isEmpty()) {
+                contentPane.getChildren().setAll(DashboardPage.createContent(this::navigateTo));
+            }
+        }, err -> System.err.println("Data reload failed: " + err.getMessage()));
+    }
+
+    private String currentPage = "Dashboard";
+
     private void switchPage(String pageName, javafx.scene.Node content) {
+        currentPage = pageName;
         setDetailMessage(pageName.equals("Dashboard") ? "Overview" : pageName, getPageDetails(pageName));
         if (contentPane.getChildren().isEmpty()) {
             contentPane.getChildren().setAll(content);
@@ -223,6 +253,7 @@ public class MainApp extends Application {
             case "Assets", "Manage Assets" -> "Track inventory items, condition, and quantity for community assets.";
             case "Payments", "Manage Payments", "Review Payments" -> "Review payments, check transaction status, and track recent invoices.";
             case "Reports" -> "Monthly, quarterly, and yearly financial reports — collections, non-payers, and totals.";
+            case "Admins" -> "Add or remove admins, change roles, and reset passwords.";
             default -> "See high-level statistics and recent activity for your community administration.";
         };
     }

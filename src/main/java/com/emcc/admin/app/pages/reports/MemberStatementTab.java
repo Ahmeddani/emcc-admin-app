@@ -186,7 +186,7 @@ public class MemberStatementTab {
                     standingBanner.getStyleClass().setAll("nonpayer-banner-ok");
                 }
                 case UNDERPAID -> {
-                    BigDecimal owed = dues.subtract(DuesCalculator.amountPaid(m, SampleData.getPayments(), today.getYear(), today.getMonthValue()));
+                    BigDecimal owed = DuesCalculator.amountOwed(m, SampleData.getPayments(), today.getYear(), today.getMonthValue(), today);
                     standingBanner.setText("Partial payment for " + monthName + " — $" + owed.setScale(2, java.math.RoundingMode.HALF_UP) + " still owed.");
                     standingBanner.getStyleClass().setAll("nonpayer-banner-alert");
                 }

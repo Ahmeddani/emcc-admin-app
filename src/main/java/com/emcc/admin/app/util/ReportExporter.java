@@ -29,6 +29,10 @@ public class ReportExporter {
     }
 
     public static void exportPdf(Window owner, String suggestedFileName, PdfExportAction action) {
+        exportPdf(owner, suggestedFileName, false, action);
+    }
+
+    public static void exportPdf(Window owner, String suggestedFileName, boolean landscape, PdfExportAction action) {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Save Report");
         chooser.setInitialFileName(suggestedFileName);
@@ -37,7 +41,7 @@ public class ReportExporter {
         if (file == null) return;
 
         try {
-            PdfReportBuilder pdf = new PdfReportBuilder();
+            PdfReportBuilder pdf = new PdfReportBuilder(landscape);
             action.build(pdf);
             pdf.save(file);
             showSuccess(file);

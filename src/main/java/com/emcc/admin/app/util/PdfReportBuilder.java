@@ -26,8 +26,8 @@ import java.util.List;
  */
 public class PdfReportBuilder {
 
-    private static final float PAGE_WIDTH = PDRectangle.LETTER.getWidth();
-    private static final float PAGE_HEIGHT = PDRectangle.LETTER.getHeight();
+    private final float PAGE_WIDTH;
+    private final float PAGE_HEIGHT;
     private static final float MARGIN = 50f;
     private static final float BOTTOM_MARGIN = 50f;
 
@@ -41,12 +41,19 @@ public class PdfReportBuilder {
     private float cursorY;
 
     public PdfReportBuilder() throws IOException {
+        this(false);
+    }
+
+    /** Landscape pages give wide tables (10+ columns) room to breathe. */
+    public PdfReportBuilder(boolean landscape) throws IOException {
+        PAGE_WIDTH = landscape ? PDRectangle.LETTER.getHeight() : PDRectangle.LETTER.getWidth();
+        PAGE_HEIGHT = landscape ? PDRectangle.LETTER.getWidth() : PDRectangle.LETTER.getHeight();
         newPage();
     }
 
     private void newPage() throws IOException {
         if (stream != null) stream.close();
-        page = new PDPage(PDRectangle.LETTER);
+        page = new PDPage(new PDRectangle(PAGE_WIDTH, PAGE_HEIGHT));
         document.addPage(page);
         stream = new PDPageContentStream(document, page);
         cursorY = PAGE_HEIGHT - MARGIN;

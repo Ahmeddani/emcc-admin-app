@@ -30,6 +30,10 @@ public class ApiClient {
     private static String authToken;
     private static String adminName;
     private static boolean mustChangePassword;
+    private static String role = "ADMIN";
+
+    /** Owners can manage admins (the Admins page). */
+    public static boolean isOwner() { return "OWNER".equals(role); }
 
     /** True after login when the admin is still using an assigned password. */
     public static boolean mustChangePassword() {
@@ -110,6 +114,7 @@ public class ApiClient {
         authToken = json.get("token").asText();
         adminName = json.path("adminName").asText("Admin");
         mustChangePassword = json.path("mustChangePassword").asBoolean(false);
+        role = json.path("role").asText("ADMIN");
     }
 
     /** Replaces the signed-in admin's password. Throws IllegalArgumentException with the server's reason. */
@@ -208,8 +213,23 @@ public class ApiClient {
     // ── Plaid ─────────────────────────────────────────────────────────────────
 
     public static PlaidConnectInfo getPlaidConnectInfo() throws Exception {
-        JsonNode json = get("/plaid/link-token");
+        return getPlaidConnectInfo(false);
+    }
+
+    /** {@code update = true} opens Plaid Link in update mode to re-authenticate the existing bank connection. */
+    public static PlaidConnectInfo getPlaidConnectInfo(boolean update) throws Exception {
+        JsonNode json = get("/plaid/link-token" + (update ? "?mode=update" : ""));
         return new PlaidConnectInfo(json.get("connectUrl").asText(), json.path("env").asText("sandbox"));
+    }
+
+    /** True when the bank asked for the user to sign in again. */
+    public static boolean bankNeedsReconnect() throws Exception {
+        return get("/plaid/status").path("needsReconnect").asBoolean(false);
+    }
+
+    /** Removes the bank connection at Plaid (stops billing) and deletes it from EMCC's database. */
+    public static void disconnectBank() throws Exception {
+        post("/plaid/disconnect", MAPPER.createObjectNode());
     }
 
     public static boolean isPlaidConnected() throws Exception {
@@ -246,11 +266,30 @@ public class ApiClient {
         return list;
     }
 
-    public static void assignUnmatched(Long id, String memberId, String memberName) throws Exception {
+    /** Assigns a deposit; returns a message describing any bank account link that was saved. */
+    public static String assignUnmatched(Long id, String memberId, String memberName) throws Exception {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("memberId", memberId);
         body.put("memberName", memberName);
-        post("/plaid/unmatched/" + id + "/assign", body);
+        JsonNode r = post("/plaid/unmatched/" + id + "/assign", body);
+        if (r == null || !r.path("linked").asBoolean(false)) return "Assigned and payment created.";
+        int also = r.path("alsoAssigned").asInt(0);
+        return "Assigned. Bank account " + r.path("payer").asText("") + " is now linked to " + memberId
+                + " — its future deposits will match automatically."
+                + (also > 0 ? " Also assigned " + also + " more waiting deposit(s) from it." : "");
+    }
+
+    /** memberId → "PAYERNAME •1234" for every linked bank account. */
+    public static java.util.Map<String, String> getPayerLinks() throws Exception {
+        java.util.Map<String, String> map = new java.util.HashMap<>();
+        for (JsonNode n : get("/payers")) {
+            map.put(n.path("memberId").asText(), n.path("payerName").asText("") + " •" + n.path("accountLast4").asText(""));
+        }
+        return map;
+    }
+
+    public static void unlinkPayer(String memberId) throws Exception {
+        delete("/payers/" + java.net.URLEncoder.encode(memberId, java.nio.charset.StandardCharsets.UTF_8));
     }
 
     // ── HTTP helpers ──────────────────────────────────────────────────────────
@@ -282,9 +321,33 @@ public class ApiClient {
                 .DELETE()).build();
         HttpResponse<String> response = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() >= 400) {
-            throw new RuntimeException("Delete failed: HTTP " + response.statusCode());
+            throw new RuntimeException(errorMessage(response, "Delete failed: HTTP " + response.statusCode()));
         }
     }
+
+    // ── Admins (owners only) ──────────────────────────────────────────────────
+
+    public static JsonNode listAdmins() throws Exception { return get("/admins"); }
+
+    public static JsonNode addAdmin(String name, String email, String newRole) throws Exception {
+        ObjectNode body = MAPPER.createObjectNode();
+        body.put("name", name);
+        body.put("email", email);
+        body.put("role", newRole);
+        return post("/admins", body);
+    }
+
+    public static JsonNode resetAdminPassword(long id) throws Exception {
+        return post("/admins/" + id + "/reset-password", MAPPER.createObjectNode());
+    }
+
+    public static JsonNode changeAdminRole(long id, String newRole) throws Exception {
+        ObjectNode body = MAPPER.createObjectNode();
+        body.put("role", newRole);
+        return put("/admins/" + id + "/role", body);
+    }
+
+    public static void removeAdmin(long id) throws Exception { delete("/admins/" + id); }
 
     private static HttpRequest.Builder authorized(HttpRequest.Builder builder) {
         if (authToken != null) builder.header("Authorization", "Bearer " + authToken);
@@ -319,6 +382,9 @@ public class ApiClient {
                 n.path("createdDate").asText(""),
                 monthlyDues
         );
+        m.setOpeningBalance(String.format("%.2f", n.path("openingBalance").asDouble(0)));
+        m.setOpeningBalanceNote(n.path("openingBalanceNote").asText(""));
+        m.setAchSetUp(n.path("achSetUp").asBoolean(false));
         m.setPersisted(true);
         return m;
     }
@@ -341,6 +407,12 @@ public class ApiClient {
         } else {
             n.putNull("monthlyDues");
         }
+        String opening = m.getOpeningBalance() == null ? "" : m.getOpeningBalance().trim();
+        double openingValue = 0;
+        try { if (!opening.isEmpty()) openingValue = Double.parseDouble(opening); } catch (NumberFormatException ignored) { }
+        n.put("openingBalance", openingValue);
+        n.put("openingBalanceNote", nullToEmpty(m.getOpeningBalanceNote()));
+        n.put("achSetUp", m.isAchSetUp());
         return n;
     }
 

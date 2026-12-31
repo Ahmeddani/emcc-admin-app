@@ -8,6 +8,7 @@ import javafx.geometry.Insets;
 import javafx.scene.Node;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -149,8 +150,26 @@ public class MembersPage {
             membersTable.refresh();
         });
 
+        TableColumn<Member, String> openingBalanceCol = new TableColumn<>("Opening Balance");
+        openingBalanceCol.setCellValueFactory(new PropertyValueFactory<>("openingBalance"));
+        openingBalanceCol.setCellFactory(TextFieldTableCell.forTableColumn());
+        openingBalanceCol.setOnEditCommit(event -> {
+            if (!event.getNewValue().matches("\\d*\\.?\\d*")) { membersTable.refresh(); return; }
+            event.getRowValue().setOpeningBalance(event.getNewValue());
+            membersTable.refresh();
+        });
+
+        TableColumn<Member, String> achCol = new TableColumn<>("ACH Set Up");
+        achCol.setCellValueFactory(new PropertyValueFactory<>("achSetUpText"));
+        achCol.setEditable(false);   // change it in the detail form
+
+        TableColumn<Member, String> payerCol = new TableColumn<>("Bank Payer");
+        payerCol.setCellValueFactory(new PropertyValueFactory<>("bankPayer"));
+        payerCol.setEditable(false);
+        payerCol.setPrefWidth(170);
+
         membersTable.getColumns().setAll(idCol, fullNameCol, addressCol, phoneCol, emailCol, maritalCol,
-                childrenUnder10Col, children10To18Col, occupationCol, monthlyDuesCol);
+                childrenUnder10Col, children10To18Col, occupationCol, monthlyDuesCol, openingBalanceCol, achCol, payerCol);
         membersTable.setEditable(true);
         membersTable.setPrefHeight(420);
 
@@ -193,6 +212,37 @@ public class MembersPage {
         Label monthlyDuesLabel = new Label("Monthly Dues ($)");
         TextField monthlyDuesField = new TextField(member.getMonthlyDues());
         monthlyDuesField.setPromptText("e.g. 20.00");
+        Label openingBalanceLabel = new Label("Opening Balance ($) — owed from before 2027");
+        TextField openingBalanceField = new TextField(member.getOpeningBalance());
+        openingBalanceField.setPromptText("0.00");
+        openingBalanceField.textProperty().addListener((obs, old, val) -> {
+            if (!val.matches("\\d*\\.?\\d*")) openingBalanceField.setText(old);
+        });
+        Label payerLabel = new Label("Linked Bank Account");
+        Label payerValue = new Label(member.getBankPayer().isEmpty()
+                ? "Not linked yet — set automatically by the bank sync or the first time you assign a deposit."
+                : member.getBankPayer());
+        payerValue.setWrapText(true);
+        Button unlinkButton = new Button("Unlink Bank Account");
+        unlinkButton.setDisable(member.getBankPayer().isEmpty());
+        unlinkButton.setOnAction(ev -> {
+            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                    "Unlink " + member.getBankPayer() + " from " + member.getName()
+                            + "? Its future deposits will go to Unmatched until you assign one again.",
+                    ButtonType.OK, ButtonType.CANCEL);
+            confirm.setHeaderText(null);
+            confirm.showAndWait().filter(b -> b == ButtonType.OK).ifPresent(b -> {
+                unlinkButton.setDisable(true);
+                runAsync(() -> { ApiClient.unlinkPayer(member.getMembershipId()); return null; },
+                        ok -> { member.setBankPayer(""); payerValue.setText("Not linked."); table.refresh(); },
+                        err -> { unlinkButton.setDisable(false); payerValue.setText("Unlink failed: " + err.getMessage()); });
+            });
+        });
+        CheckBox achCheck = new CheckBox("Monthly ACH draft is set up");
+        achCheck.setSelected(member.isAchSetUp());
+        Label openingNoteLabel = new Label("Opening Balance Details");
+        TextField openingNoteField = new TextField(member.getOpeningBalanceNote());
+        openingNoteField.setPromptText("e.g. 2024 $100, 2025 $310");
 
         childrenUnder10Field.textProperty().addListener((obs, old, val) -> {
             if (!val.matches("\\d*")) childrenUnder10Field.setText(old);
@@ -219,6 +269,9 @@ public class MembersPage {
             member.setChildren10To18(children10To18Field.getText());
             member.setOccupation(occupationField.getText());
             member.setMonthlyDues(monthlyDuesField.getText());
+            member.setOpeningBalance(openingBalanceField.getText());
+            member.setOpeningBalanceNote(openingNoteField.getText());
+            member.setAchSetUp(achCheck.isSelected());
             if (member.getCreatedDate() == null || member.getCreatedDate().isEmpty()) {
                 member.setCreatedDate(java.time.LocalDate.now().toString());
             }
@@ -244,6 +297,10 @@ public class MembersPage {
                 children10To18Label, children10To18Field,
                 occupationLabel, occupationField,
                 monthlyDuesLabel, monthlyDuesField,
+                openingBalanceLabel, openingBalanceField,
+                openingNoteLabel, openingNoteField,
+                achCheck,
+                payerLabel, payerValue, unlinkButton,
                 saveButton, saveMessage);
         form.setPadding(new Insets(8));
         form.getStyleClass().add("detail-form");

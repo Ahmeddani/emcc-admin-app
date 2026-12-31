@@ -4,6 +4,7 @@ import com.emcc.admin.app.pages.reports.AssetInventoryTab;
 import com.emcc.admin.app.pages.reports.BoardSummaryTab;
 import com.emcc.admin.app.pages.reports.CollectionsSummaryTab;
 import com.emcc.admin.app.pages.reports.MemberStatementTab;
+import com.emcc.admin.app.pages.reports.ReconciliationTab;
 import javafx.scene.Node;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
@@ -22,6 +23,7 @@ public class ReportsPage {
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
 
         tabs.getTabs().addAll(
+                tab("Monthly Reconciliation", ReconciliationTab.create()),
                 tab("Collections Summary", CollectionsSummaryTab.create()),
                 tab("Member Statement", MemberStatementTab.create()),
                 tab("Board Summary", BoardSummaryTab.create()),
@@ -29,7 +31,7 @@ public class ReportsPage {
         );
 
         messageUpdater.accept("Reports",
-                "Generate collection reports, member statements, board summaries, and asset inventory — each exportable to CSV or PDF.");
+                "Reconcile each month against the paper ledger, and generate collection reports, member statements, board summaries, and asset inventory — each exportable to CSV or PDF.");
 
         javafx.scene.control.Label header = new javafx.scene.control.Label("Reports");
         header.getStyleClass().add("section-title");

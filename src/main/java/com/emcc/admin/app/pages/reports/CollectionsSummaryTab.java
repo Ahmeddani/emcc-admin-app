@@ -403,7 +403,7 @@ public class CollectionsSummaryTab {
             if (status == DuesCalculator.Status.MISSING || status == DuesCalculator.Status.UNDERPAID) {
                 String label = MONTHS_SHORT[month - 1] + (status == DuesCalculator.Status.UNDERPAID ? " (partial)" : "");
                 behindMonths.add(label);
-                BigDecimal owed = DuesCalculator.duesFor(member).subtract(DuesCalculator.amountPaid(member, payments, year, month));
+                BigDecimal owed = DuesCalculator.amountOwed(member, payments, year, month, today);
                 if (owed.signum() > 0) amountDue = amountDue.add(owed);
             }
         }
